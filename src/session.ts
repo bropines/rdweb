@@ -68,6 +68,15 @@ export interface KeyInput {
   numLock?: boolean;
 }
 
+/** How long `requestScreenshot()` waits for the device by default. */
+export const SCREENSHOT_TIMEOUT_MS = 15_000;
+
+interface PendingScreenshot {
+  resolve: (png: Blob) => void;
+  reject: (err: SessionError) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 interface Modifiers {
   shift: boolean;
   ctrl: boolean;
@@ -114,6 +123,8 @@ export class Session {
   private pressedCodes = new Set<string>();
   private scrollRest = { x: 0, y: 0 };
   private closedInfo: SessionEventMap["close"] | null = null;
+  private readonly screenshots = new Map<string, PendingScreenshot>();
+  private screenshotSeq = 0;
 
   private readonly rendezvousUrl: string;
 
@@ -345,6 +356,36 @@ export class Session {
     this.send({ union: { case: "misc", value: { union: { case: "selectedSid", value: sid } } } });
   }
 
+  /**
+   * Asks the device for a screenshot of a display (default: the one shown).
+   * The device grabs its next captured frame before encoding and answers with
+   * a lossless PNG, so it has none of the codec's blur. Rejects with a
+   * SessionError: "screenshot-failed" (the device's own text),
+   * "screenshot-timeout" (no answer: older RustDesk ignores the request),
+   * "state" (not connected) or "closed".
+   */
+  requestScreenshot(opts: { display?: number; timeoutMs?: number } = {}): Promise<Blob> {
+    if (this.stateValue !== "connected") {
+      return Promise.reject(new SessionError("not connected", "state"));
+    }
+    const display = opts.display ?? this.displayIndex;
+    const sid = `rdweb-${++this.screenshotSeq}`;
+    return new Promise<Blob>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.screenshots.delete(sid);
+        reject(new SessionError("the device did not answer the screenshot request", "screenshot-timeout"));
+      }, opts.timeoutMs ?? SCREENSHOT_TIMEOUT_MS);
+      this.screenshots.set(sid, { resolve, reject, timer });
+      try {
+        this.send({ union: { case: "screenshotRequest", value: { display, sid } } });
+      } catch (e) {
+        clearTimeout(timer);
+        this.screenshots.delete(sid);
+        reject(toSessionError(e));
+      }
+    });
+  }
+
   sendChat(text: string): void {
     if (!text) return;
     this.send({ union: { case: "misc", value: { union: { case: "chatMessage", value: { text } } } } });
@@ -524,6 +565,11 @@ export class Session {
     this.video = null;
     this.audio.close();
     this.cursors.clear();
+    for (const p of this.screenshots.values()) {
+      clearTimeout(p.timer);
+      p.reject(new SessionError(info.reason, "closed"));
+    }
+    this.screenshots.clear();
     this.setState("closed");
     this.events.emit("close", info);
   }
@@ -586,9 +632,24 @@ export class Session {
       case "misc":
         this.onMisc(u.value);
         return;
+      case "screenshotResponse":
+        this.onScreenshot(u.value.sid, u.value.msg, u.value.data);
+        return;
       default:
         return;
     }
+  }
+
+  private onScreenshot(sid: string, msg: string, data: Uint8Array): void {
+    const pending = this.screenshots.get(sid);
+    if (!pending) return;
+    this.screenshots.delete(sid);
+    clearTimeout(pending.timer);
+    if (msg || data.length === 0) {
+      pending.reject(new SessionError(msg || "the device sent an empty screenshot", "screenshot-failed"));
+      return;
+    }
+    pending.resolve(new Blob([data.slice()], { type: "image/png" }));
   }
 
   private onLoggedIn(pi: PeerInfo): void {

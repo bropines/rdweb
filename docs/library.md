@@ -275,6 +275,7 @@ keyboard permission granted):
 | `sendClipboard(text)` | put text on the remote clipboard (up to 4 MiB) |
 | `pasteShortcut()` | press the remote side's paste shortcut: Cmd+V on macOS devices, Ctrl+V elsewhere (so Cmd+V on a Mac pastes on Windows too) |
 | `sendChat(text)` | a chat message to the remote user |
+| `requestScreenshot({ display?, timeoutMs? }): Promise<Blob>` | the device takes a screenshot of a display (default: the one shown) and sends it as a lossless PNG, grabbed before encoding, so without the codec's blur. Rejects with a `SessionError`: `screenshot-failed` (the device's own text), `screenshot-timeout` (no answer in 15 s by default; older RustDesk ignores the request), `state` (not connected) or `closed` |
 
 Audio and frames:
 
@@ -695,6 +696,9 @@ contacted or notified.
 | `closed` | `close()` was called while connecting |
 | `state` | a method was called in the wrong state, e.g. `connect()` twice or `login()` without a `password` event |
 | `aborted`, `internal` | |
+
+`requestScreenshot()` rejects with its own codes: `screenshot-failed`,
+`screenshot-timeout`, and `state` or `closed` as above.
 
 ### FileTransferError
 

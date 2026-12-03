@@ -42,6 +42,7 @@ import {
   type PeerSummary,
   type ScaleMode,
   type ServerConfig,
+  type SessionError,
   type SessionSettings,
   type SessionState,
   type SessionStats,
@@ -578,15 +579,26 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
   const desktopLayout = layoutFor(peer?.os);
 
   const displays = peer?.displays ?? [];
-  const screenshot = () =>
-    void viewerRef.current?.screenshot().then((blob) => {
-      if (!blob) return;
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${peerId}-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const saveScreenshot = (blob: Blob | null) => {
+    if (!blob) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${peerId}-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const screenshot = () => {
+    const sess = sessionRef.current;
+    if (!prefs.view.deviceScreenshot || !sess) {
+      void viewerRef.current?.screenshot().then(saveScreenshot);
+      return;
+    }
+    sess.requestScreenshot().then(saveScreenshot, (e: unknown) => {
+      const err = e as SessionError;
+      if (err.code === "closed") return;
+      toast.error(err.code === "screenshot-timeout" ? t("screenshotTimeout") : t("screenshotFailed", { detail: err.message }));
     });
+  };
   const nextScale: Record<ScaleMode, ScaleMode> = { fit: "original", original: "stretch", stretch: "fit" };
   const nextInput: Record<InputMode, InputMode> = { mouse: "trackpad", trackpad: "touch", touch: "mouse" };
   const off = !connected;
