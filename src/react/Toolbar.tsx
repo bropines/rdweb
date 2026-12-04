@@ -41,7 +41,9 @@ export type ActionId =
   | "fullscreen"
   | "forgetPassword"
   | "restart"
-  | "sound";
+  | "sound"
+  | "record"
+  | "virtualDisplays";
 
 export interface ToolbarAction {
   /** A built-in id, or any other unique string for host actions. */

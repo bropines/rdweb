@@ -4,7 +4,7 @@
 import type { CursorShape } from "./cursor.js";
 import { rgbaToDataUrl } from "./cursor.js";
 import type { MouseButtonName, Session } from "./session.js";
-import type { DisplayRect } from "./types.js";
+import type { ClipboardImage, DisplayRect } from "./types.js";
 
 export type ScaleMode = "fit" | "original" | "stretch";
 /**
@@ -27,8 +27,12 @@ export interface ViewerOptions {
 export interface ViewerEventMap {
   /** Viewer-level zoom changed (pinch). */
   zoom: { zoom: number };
-  /** The remote clipboard changed but we could not write the local one. */
-  clipboardBlocked: { text: string };
+  /**
+   * The remote clipboard changed but we could not write the local one (the
+   * page was not focused, or the browser refused). `image`: the device's image
+   * as PNG (clipboardImages setting), to offer with a user gesture.
+   */
+  clipboardBlocked: { text: string; image?: Blob };
   /** Keyboard capture state (focus) changed. */
   focus: { focused: boolean };
   /**
@@ -174,7 +178,7 @@ export class Viewer {
         this.haveCursorPos = true;
         this.positionCursor();
       }),
-      session.on("clipboard", ({ text }) => void this.writeLocalClipboard(text)),
+      session.on("clipboard", ({ text, image }) => void this.writeLocalClipboard(text, image)),
       session.on("close", () => this.releaseInput()),
     );
 
@@ -289,6 +293,15 @@ export class Viewer {
   /** Captures the current frame as a PNG blob. */
   screenshot(): Promise<Blob | null> {
     return new Promise((resolve) => this.canvas.toBlob(resolve, "image/png"));
+  }
+
+  /**
+   * A live video stream of the remote screen as drawn (for MediaRecorder).
+   * The remote cursor is a separate element: it is in the stream only when the
+   * device draws it into the video. Stop its tracks when done.
+   */
+  captureStream(fps = 30): MediaStream {
+    return this.canvas.captureStream(fps);
   }
 
   destroy(): void {
@@ -932,14 +945,31 @@ export class Viewer {
 
   private onPaste(e: ClipboardEvent): void {
     e.preventDefault();
-    if (e.clipboardData?.files.length) {
+    const files = e.clipboardData?.files;
+    const image = files?.length === 1 && files[0]!.type.startsWith("image/") ? files[0]! : null;
+    if (image && this.session.settings.clipboardImages && this.session.capabilities?.clipboardImages) {
+      // clipboardImages: a pasted image goes to the device's clipboard (then
+      // its paste shortcut, for Ctrl/Cmd+V), not to the upload dialog
+      const p = this.pendingPaste;
+      if (p) {
+        clearTimeout(p.timer);
+        this.swallowVUp = !p.upSeen;
+        this.pendingPaste = null;
+      }
+      this.ime.value = "";
+      void toPng(image).then((png) => {
+        if (png && this.session.sendClipboardImage(png) && p) setTimeout(() => this.session.pasteShortcut(), 30);
+      });
+      return;
+    }
+    if (files?.length) {
       // files: offered for upload instead of pasting remotely
       if (this.pendingPaste) {
         clearTimeout(this.pendingPaste.timer);
         this.swallowVUp = !this.pendingPaste.upSeen;
         this.pendingPaste = null;
       }
-      this.emit("files", { dataTransfer: e.clipboardData });
+      this.emit("files", { dataTransfer: e.clipboardData! });
       this.ime.value = "";
       return;
     }
@@ -1003,12 +1033,25 @@ export class Viewer {
 
   // -------------------------------------------------------------- clipboard
 
-  private async writeLocalClipboard(text: string): Promise<void> {
+  private async writeLocalClipboard(text: string, image?: ClipboardImage): Promise<void> {
+    let png: Blob | undefined;
     try {
+      if (image) {
+        png = (await clipboardImagePng(image)) ?? undefined;
+        if (!png) {
+          if (!text) return;
+        } else {
+          if (!document.hasFocus() || typeof ClipboardItem === "undefined") throw new Error("not focused");
+          const item: Record<string, Blob> = { "image/png": png };
+          if (text) item["text/plain"] = new Blob([text], { type: "text/plain" });
+          await navigator.clipboard.write([new ClipboardItem(item)]);
+          return;
+        }
+      }
       if (!document.hasFocus()) throw new Error("not focused");
       await navigator.clipboard.writeText(text);
     } catch {
-      this.emit("clipboardBlocked", { text });
+      this.emit("clipboardBlocked", png ? { text, image: png } : { text });
     }
   }
 
@@ -1027,6 +1070,44 @@ export class Viewer {
         console.error(err);
       }
     }
+  }
+}
+
+/** The device's clipboard image as a PNG blob (RGBA is encoded on a canvas). */
+async function clipboardImagePng(image: ClipboardImage): Promise<Blob | null> {
+  if (image.format === "png") return new Blob([image.data.slice()], { type: "image/png" });
+  const { width, height, data } = image;
+  try {
+    const pixels = new ImageData(new Uint8ClampedArray(data), width, height);
+    if (typeof OffscreenCanvas !== "undefined") {
+      const c = new OffscreenCanvas(width, height);
+      c.getContext("2d")!.putImageData(pixels, 0, 0);
+      return await c.convertToBlob({ type: "image/png" });
+    }
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    c.getContext("2d")!.putImageData(pixels, 0, 0);
+    return await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+  } catch {
+    return null;
+  }
+}
+
+/** A pasted image file as PNG bytes (other formats are re-encoded). */
+async function toPng(file: Blob): Promise<Uint8Array | null> {
+  try {
+    if (file.type === "image/png") return new Uint8Array(await file.arrayBuffer());
+    const bmp = await createImageBitmap(file);
+    const c = document.createElement("canvas");
+    c.width = bmp.width;
+    c.height = bmp.height;
+    c.getContext("2d")!.drawImage(bmp, 0, 0);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  } catch {
+    return null;
   }
 }
 

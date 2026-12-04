@@ -3,6 +3,7 @@ import {
   Ban,
   Camera,
   Check,
+  Circle,
   ClipboardPaste,
   Command,
   Eye,
@@ -14,6 +15,7 @@ import {
   MessageSquare,
   Minimize2,
   Monitor,
+  MonitorCog,
   MonitorUp,
   MousePointer2,
   MousePointerClick,
@@ -23,6 +25,7 @@ import {
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  Square,
   Trash2,
   Type,
   Volume2,
@@ -32,6 +35,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner";
 
 import {
+  ALL_VIRTUAL_DISPLAYS,
   Session,
   Viewer,
   isWebCodecsAvailable,
@@ -72,6 +76,8 @@ import {
 } from "./prefs.js";
 import { DESKTOP_KEYS, desktopLayout as layoutFor, isModifier, MODIFIER_CODES, physicalKey, type Modifier } from "./keys.js";
 import { screenlessPeer } from "./peerSummary.js";
+import { clearReconnect, nextReconnect, RECONNECT_STABLE_MS, reconnectKey, reconnectPending } from "./reconnect.js";
+import { isRecordingAvailable, ScreenRecorder } from "./recorder.js";
 import { SettingsSheet } from "./SettingsSheet.js";
 import { DEFAULT_PINNED_DESKTOP, DEFAULT_PINNED_TOUCH, Toolbar, type ToolbarAction } from "./Toolbar.js";
 import { useNoPullToRefresh, useVisualViewport } from "./viewport.js";
@@ -268,7 +274,15 @@ function settle(result: () => void | Promise<unknown>, onOk: () => void, onError
 
 /* ───────────────────────────── session ───────────────────────────── */
 
-type DialogName = "none" | "password" | "twoFactor" | "clipboard" | "type" | "chat" | "restart" | "display";
+type DialogName = "none" | "password" | "twoFactor" | "clipboard" | "type" | "chat" | "restart" | "display" | "virtualDisplays";
+
+/** An automatic reconnect waiting to start (the autoReconnect view pref). */
+interface AutoRetry {
+  attempt: number;
+  total: number;
+  /** Date.now() when it starts. */
+  at: number;
+}
 
 const KNOWN_ERRORS = ["offline", "not-found", "key-mismatch", "login-required", "timeout", "network", "unreachable", "handshake", "unverified-peer", "refused", ...APPROVAL_ERRORS];
 
@@ -324,6 +338,16 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
   const [hasSaved, setHasSaved] = useState(() => hasRememberedHash(server.key, peerId, storageKey));
   const [hostHashForgotten, setHostHashForgotten] = useState(false);
   const [audioState, setAudioState] = useState<AudioState>("off");
+  const [autoRetry, setAutoRetry] = useState<AutoRetry | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [recording, setRecording] = useState<ScreenRecorder | null>(null);
+  const recorderRef = useRef<ScreenRecorder | null>(null);
+  // the session handlers read the latest prefs (autoReconnect can change mid-session)
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const chainKey = reconnectKey(server.key, peerId);
+  // set right before our own reconnect: the remount must not end the chain
+  const reconnectingRef = useRef(false);
   const inputMode: InputMode = prefs.view.inputMode ?? (isTouchFirst() ? "trackpad" : "mouse");
   const touch = inputMode !== "mouse";
 
@@ -339,6 +363,7 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
     const hostHash = localHash || approval ? undefined : credentials?.rememberedHash;
     let hostPasswordTried = approval || !credentials?.password;
     let waitingNow = false;
+    let connectedAt = 0;
     let session: Session;
     try {
       session = new Session({
@@ -403,6 +428,8 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
         setDialog("twoFactor");
       }),
       session.on("connected", ({ peer, rememberedHash }) => {
+        connectedAt = Date.now();
+        waitingNow = false;
         setLoginHash(rememberedHash);
         setPeer(peer);
         setCurrentDisplay(peer.currentDisplay);
@@ -453,6 +480,19 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
       session.on("close", (info) => {
         setClosed(info);
         setDialog("none");
+        finishRecording();
+        // Reconnect by itself only after a drop worth retrying (network, an
+        // offline or restarting device), never while asking for approval: each
+        // attempt would ask the remote user again. A session that kept failing
+        // right after connecting stays in its chain, so the chain always ends.
+        const pending = reconnectPending(chainKey);
+        if (!prefsRef.current.view.autoReconnect || approval || waitingNow || !info.retryable || (!connectedAt && !pending)) {
+          clearReconnect(chainKey);
+          return;
+        }
+        if (connectedAt && Date.now() - connectedAt >= RECONNECT_STABLE_MS) clearReconnect(chainKey);
+        const next = nextReconnect(chainKey);
+        if (next) setAutoRetry({ attempt: next.attempt, total: next.total, at: Date.now() + next.delayMs });
       }),
       viewer.on("files", ({ dataTransfer }) => {
         if (sessionRef.current?.permission.file === false) {
@@ -465,9 +505,17 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
           setFilesOpen(true);
         });
       }),
-      viewer.on("clipboardBlocked", ({ text }) =>
-        toast(t("clipboardReceived"), {
-          action: { label: t("copy"), onClick: () => void navigator.clipboard.writeText(text).catch(() => {}) },
+      viewer.on("clipboardBlocked", ({ text, image }) =>
+        toast(t(image ? "clipboardImageReceived" : "clipboardReceived"), {
+          action: {
+            label: t("copy"),
+            onClick: () => {
+              if (!image) return void navigator.clipboard.writeText(text).catch(() => {});
+              const item: Record<string, Blob> = { "image/png": image };
+              if (text) item["text/plain"] = new Blob([text], { type: "text/plain" });
+              void navigator.clipboard.write([new ClipboardItem(item)]).catch(() => toast.error(t("clipboardImageFailed")));
+            },
+          },
         }),
       ),
     ];
@@ -480,10 +528,13 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
     return () => {
       disposed = true;
       for (const off of offs) off();
+      finishRecording();
       session.close("closed");
       viewer.destroy();
       sessionRef.current = null;
       viewerRef.current = null;
+      // leaving (not one of our reconnects) ends a reconnect chain
+      if (!reconnectingRef.current) clearReconnect(chainKey);
     };
     // peer, server and credentials are fixed for the life of this component (it is keyed)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -580,12 +631,55 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
 
   const displays = peer?.displays ?? [];
   const saveScreenshot = (blob: Blob | null) => {
-    if (!blob) return;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${peerId}-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    if (blob) download(blob, `${peerId}-${stamp()}.png`);
+  };
+
+  // Recording: the viewer's canvas through MediaRecorder; saved on stop, on the
+  // size cap and when the session ends.
+  function finishRecording(): void {
+    const r = recorderRef.current;
+    if (!r) return;
+    recorderRef.current = null;
+    setRecording(null);
+    void r.stop().then((blob) => {
+      if (blob.size) download(blob, `${peerId}-${stamp(r.startedAt)}.${r.extension}`);
+    });
+  }
+  const startRecording = () => {
+    const v = viewerRef.current;
+    if (!v || recorderRef.current) return;
+    try {
+      const r = new ScreenRecorder(v.captureStream(30), () => {
+        toast.info(t("recordLimit"));
+        finishRecording();
+      });
+      recorderRef.current = r;
+      setRecording(r);
+    } catch (e) {
+      toast.error(t("recordFailed", { detail: (e as Error).message }));
+    }
+  };
+  // the recording clock
+  useEffect(() => {
+    if (!recording && !autoRetry) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [recording, autoRetry]);
+
+  // Automatic reconnect: start the attempt when its pause is over.
+  const reconnectNow = useCallback(() => {
+    reconnectingRef.current = true;
+    onReconnect();
+  }, [onReconnect]);
+  useEffect(() => {
+    if (!autoRetry) return;
+    const id = setTimeout(reconnectNow, Math.max(0, autoRetry.at - Date.now()));
+    return () => clearTimeout(id);
+  }, [autoRetry, reconnectNow]);
+  const cancelAutoRetry = () => {
+    clearReconnect(chainKey);
+    setAutoRetry(null);
   };
   const screenshot = () => {
     const sess = sessionRef.current;
@@ -651,6 +745,24 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
     { id: "typeText", label: t("typeText"), icon: Type, disabled: off || !permKeyboard || st.viewOnly, run: () => setDialog("type") },
     { id: "chat", label: t("chat"), icon: MessageSquare, disabled: off, run: () => setDialog("chat") },
     { id: "screenshot", label: t("screenshot"), icon: Camera, disabled: off, run: screenshot },
+    {
+      id: "record",
+      label: recording ? t("recordStop") : t("recordStart"),
+      icon: recording ? Square : Circle,
+      // offered only when turned on in the settings, and when the device allows recording
+      hidden: !recording && (!prefs.view.recording || s?.permission.recording === false || !isRecordingAvailable()),
+      active: !!recording,
+      disabled: off && !recording,
+      run: () => (recording ? finishRecording() : startRecording()),
+    },
+    {
+      id: "virtualDisplays",
+      label: t("virtualDisplays.title"),
+      icon: MonitorCog,
+      hidden: !peer?.virtualDisplays,
+      disabled: off,
+      run: () => setDialog("virtualDisplays"),
+    },
     {
       id: "privacy",
       label: t("settings.privacyMode"),
@@ -768,7 +880,33 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
             )}
           </Overlay>
         )}
-        {(closed || error) && (
+        {recording && (
+          <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 rounded bg-black/70 px-2 py-1 font-mono text-[11px] text-white/90" role="status">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden />
+            {t("recordBadge")} {clock(now - recording.startedAt)}
+          </div>
+        )}
+        {(closed || error) && autoRetry && (
+          <Overlay>
+            <LoaderCircle className="h-6 w-6 animate-spin" />
+            <div className="max-w-sm text-center text-sm text-white/90" role="status">
+              <div>{error || closedText}</div>
+              <div className="text-white/70">
+                {t("autoReconnect", { s: Math.max(1, Math.ceil((autoRetry.at - now) / 1000)), n: autoRetry.attempt, total: autoRetry.total })}
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button size="sm" onClick={reconnectNow}>
+                <RefreshCw className="mr-2 h-4 w-4" />
+                {t("reconnectNow")}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={cancelAutoRetry}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+          </Overlay>
+        )}
+        {(closed || error) && !autoRetry && (
           <Overlay>
             <div className="max-w-sm text-center text-sm text-white/90">{error || closedText}</div>
             <div className="flex flex-wrap justify-center gap-2">
@@ -931,6 +1069,13 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
           </div>
         </DialogContent>
       </Dialog>
+      <VirtualDisplaysDialog
+        open={dialog === "virtualDisplays" && !!peer?.virtualDisplays}
+        onClose={() => setDialog("none")}
+        value={peer?.virtualDisplays ?? null}
+        locked={privacyOn}
+        onToggle={(display, on) => s?.setVirtualDisplay(display, on)}
+      />
       <Dialog open={dialog === "restart"} onOpenChange={(o) => !o && setDialog("none")}>
         <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-md" closeLabel={t("common.close")}>
           <DialogHeader>
@@ -957,10 +1102,93 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
   );
 }
 
+function stamp(at = Date.now()): string {
+  return new Date(at).toISOString().replace(/[:.]/g, "-");
+}
+
+function download(blob: Blob, name: string): void {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
+function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const mm = String(Math.floor(s / 60) % 60).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 /** "2 · DISPLAY2 (1920×1080)": Windows peers name monitors `\\.\DISPLAY2`, the prefix is dropped. */
 function displayLabel(d: DisplayRect): string {
   const name = d.name.replace(/^\\\\\.\\/, "");
   return `${d.index + 1}${name ? ` · ${name}` : ""} (${d.width}×${d.height})`;
+}
+
+/**
+ * Virtual displays on a Windows device, like the desktop client's menu:
+ * RustDesk's driver has four numbered displays to plug in or out, Amyuni's a
+ * count to raise or lower. Locked while privacy mode is on.
+ */
+function VirtualDisplaysDialog({
+  open,
+  onClose,
+  value,
+  locked,
+  onToggle,
+}: {
+  open: boolean;
+  onClose: () => void;
+  value: PeerSummary["virtualDisplays"];
+  locked: boolean;
+  onToggle: (display: number, on: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const plugged = value?.plugged ?? [];
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-sm" closeLabel={t("common.close")}>
+        <DialogHeader>
+          <DialogTitle>{t("virtualDisplays.title")}</DialogTitle>
+          <DialogDescription>{locked ? t("virtualDisplays.locked") : t("virtualDisplays.desc")}</DialogDescription>
+        </DialogHeader>
+        {value?.impl === "rustdesk" && (
+          <div className="flex flex-col gap-1">
+            {[1, 2, 3, 4].map((n) => {
+              const on = plugged.includes(n);
+              return (
+                <label key={n} className="flex items-center gap-2 py-1 text-sm">
+                  <Checkbox checked={on} disabled={locked} onCheckedChange={(v) => onToggle(n, v === true)} aria-label={t("virtualDisplays.item", { n })} />
+                  {t("virtualDisplays.item", { n })}
+                </label>
+              );
+            })}
+          </div>
+        )}
+        {value?.impl === "amyuni" && (
+          <div className="flex items-center justify-center gap-4">
+            <Button variant="outline" size="sm" disabled={locked || plugged.length === 0} onClick={() => onToggle(0, false)} aria-label={t("virtualDisplays.remove")}>
+              −
+            </Button>
+            <span className="min-w-8 text-center text-lg tabular-nums" aria-live="polite">
+              {plugged.length}
+            </span>
+            <Button variant="outline" size="sm" disabled={locked || plugged.length >= 4} onClick={() => onToggle(0, true)} aria-label={t("virtualDisplays.add")}>
+              +
+            </Button>
+          </div>
+        )}
+        <DialogFooter className="gap-2">
+          <Button variant="outline" disabled={locked || plugged.length === 0} onClick={() => onToggle(ALL_VIRTUAL_DISPLAYS, false)}>
+            {t("virtualDisplays.plugOutAll")}
+          </Button>
+          <Button onClick={onClose}>{t("common.done")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function Overlay({ children }: { children: ReactNode }) {

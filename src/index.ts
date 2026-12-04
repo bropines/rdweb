@@ -1,4 +1,4 @@
-export { Session, SessionError, CLIENT_VERSION, MOUSE_BUTTON, MOUSE_TYPE } from "./session.js";
+export { Session, SessionError, CLIENT_VERSION, MOUSE_BUTTON, MOUSE_TYPE, ALL_VIRTUAL_DISPLAYS, MAX_CLIPBOARD_IMAGE, SCREENSHOT_TIMEOUT_MS } from "./session.js";
 export { relayUrlNextTo, announcedRelayUrl } from "./connector.js";
 export { checkServer } from "./check.js";
 export type { ServerCheck, ServerCheckCode, ServerCheckOptions, ServerCheckStatus, ServerCheckStep, ServerCheckStepId } from "./check.js";
@@ -15,11 +15,13 @@ export type { AudioState } from "./audio.js";
 export { encodeBase64, decodeBase64, parseServerKey } from "./crypto.js";
 export { DEFAULT_SETTINGS } from "./types.js";
 export type {
+  ClipboardImage,
   CloseInfo,
   CodecPreference,
   DisplayRect,
   ImageQualityPreset,
   KeyboardModeName,
+  PeerCapabilities,
   PeerSummary,
   PermissionName,
   ResolutionOption,
@@ -29,6 +31,7 @@ export type {
   SessionSettings,
   SessionState,
   SessionStats,
+  VirtualDisplays,
 } from "./types.js";
 export type { PeerOs } from "./keymap.js";
 export { FileTransferSession } from "./files/session.js";
