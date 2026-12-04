@@ -7,7 +7,8 @@
 //
 // RDWEB_REQUEST_APPROVAL=1 sends no password and waits for the remote user to
 // accept; RDWEB_SCREENSHOT=<file.png> asks the device for a screenshot once
-// connected and saves it.
+// connected and saves it; RDWEB_CLIPBOARD_IMAGES=1 turns on clipboardImages
+// (logged: format and size only).
 import { writeFileSync } from "node:fs";
 import { Session } from "../dist/index.js";
 globalThis.RDWEB_DEBUG = process.env.RDWEB_DEBUG === "1";
@@ -23,7 +24,11 @@ const session = new Session({
   },
   myName: "rdweb e2e",
   requestApproval: env("RDWEB_REQUEST_APPROVAL", "0") === "1",
-  settings: { imageQuality: env("RDWEB_QUALITY", "balanced"), codec: env("RDWEB_CODEC", "auto") },
+  settings: {
+    imageQuality: env("RDWEB_QUALITY", "balanced"),
+    codec: env("RDWEB_CODEC", "auto"),
+    clipboardImages: env("RDWEB_CLIPBOARD_IMAGES", "0") === "1",
+  },
 });
 const t0 = Date.now();
 const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(2)}s]`, ...a);
@@ -50,10 +55,15 @@ session.on("cursorShape", ({ id }) => {
 session.on("cursorPosition", ({ x, y }) => log("cursor pos", x, y));
 session.on("permission", (p) => log("permission", p.name, p.enabled));
 session.on("message", (m) => log("message", JSON.stringify(m)));
+session.on("peer", ({ peer }) => log("peer update", JSON.stringify({ displays: peer.displays.length, currentDisplay: peer.currentDisplay, virtualDisplays: peer.virtualDisplays })));
+session.on("clipboard", ({ text, image }) =>
+  log("clipboard", JSON.stringify({ textLength: text.length, image: image && { format: image.format, bytes: image.data.length, size: image.format === "rgba" ? `${image.width}x${image.height}` : undefined } })),
+);
 session.on("stats", (s) => log("stats", JSON.stringify(s)));
 session.on("close", (c) => log("close", JSON.stringify(c)));
 try {
   await session.connect();
+  log("capabilities", JSON.stringify(session.capabilities));
   const d = session.display;
   if (d && env("RDWEB_MOVE", "1") === "1") {
     session.mouseMove(d.x + d.width / 2, d.y + d.height / 2);
