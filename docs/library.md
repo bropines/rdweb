@@ -203,6 +203,7 @@ exported as `DEFAULT_SETTINGS`. Change them at any time with
 | `showMyCursor` | `false` | in view-only mode, show our pointer to the remote user |
 | `keyboardMode` | `"map"` | `"map"` (physical keys, the remote layout), `"translate"` (local layout) or `"legacy"`; Android and iOS devices always get legacy |
 | `swapCtrlMeta` | `false` | swap Ctrl and Cmd/Win, e.g. a Mac controlling a Windows PC |
+| `clipboardImages` | `false` | images in the clipboard both ways (RustDesk 1.3.0+): the `clipboard` event carries the device's copied image, `sendClipboardImage()` works, and the viewer writes images to the local clipboard and sends pasted images. Off: text only |
 
 Only codecs that both the device can encode and this browser can decode are
 used; `peer.codecs` lists them after login.
@@ -219,11 +220,11 @@ listener that throws is logged and does not affect the session.
 | `twoFactor` | `{ wrong }` | the device wants a 2FA code; answer with `submitTwoFactor()` |
 | `waitingForApproval` | `{}` | waiting for the remote user to click Accept (a password can still be entered meanwhile) |
 | `connected` | `{ peer, rememberedHash }` | logged in. `rememberedHash` is the salted hash that worked, to store for next time if the user wants (`null` when no password was used) |
-| `peer` | `{ peer }` | `PeerSummary` changed (displays, codecs) |
+| `peer` | `{ peer }` | `PeerSummary` changed (displays, codecs, virtual displays). A monitor plugged in or out on the device changes the display list only: the rest stays, and so does the monitor shown while it exists |
 | `display` | `{ display, resolutions }` | current display geometry, also after a display switch |
 | `cursorShape` | `{ id }` | the remote cursor changed shape |
 | `cursorPosition` | `{ x, y }` | the remote cursor moved (remote screen coordinates) |
-| `clipboard` | `{ text }` | the remote clipboard changed |
+| `clipboard` | `{ text, image? }` | the remote clipboard changed. With `clipboardImages` on, `image` is the device's copied image, `{ format: "png", data }` or `{ format: "rgba", data, width, height }`, and `text` is `""` for an image alone |
 | `permission` | `{ name, enabled }` | the remote side changed a permission (`keyboard`, `clipboard`, `audio`, `file`, `restart`, `recording`, `blockInput`, `privacyMode`) |
 | `message` | `{ type, title, text, link }` | a message box from the device (`type` contains `"error"` for errors) |
 | `chat` | `{ text }` | a chat message from the remote user |
@@ -258,6 +259,7 @@ Display and device:
 | `ctrlAltDel()`, `lockScreen()` | special keys |
 | `setPrivacyMode(on, implKey?)`, `setBlockInput(on)` | where the device supports them (`peer.privacyModeSupported`; block input on Windows) |
 | `selectWindowsSession(sid)` | switch the Windows session on multi-user hosts (`peer.windowsSessions`) |
+| `setVirtualDisplay(display, on)` | plug a virtual display in or out on a Windows device with RustDesk installed as a service (`capabilities.virtualDisplays`). RustDesk's driver: displays 1 to 4. Amyuni's: display `0` adds or removes one. `ALL_VIRTUAL_DISPLAYS` (-1) with `on = false` removes them all. The device answers with a new display list (`peer`) or a `message` |
 | `restartRemote()` | restart the remote device |
 
 Input (ignored unless `canControl` is true, i.e. connected, not view-only and
@@ -273,6 +275,7 @@ keyboard permission granted):
 | `releaseAllKeys()` | release every key we think is held (on blur) |
 | `typeText(text)` | type text on the remote side (IME, on-screen keyboards) |
 | `sendClipboard(text)` | put text on the remote clipboard (up to 4 MiB) |
+| `sendClipboardImage(png): boolean` | put a PNG on the remote clipboard (up to 40 MiB). Needs the `clipboardImages` setting and a device that takes images (`capabilities.clipboardImages`); `false` when nothing was sent |
 | `pasteShortcut()` | press the remote side's paste shortcut: Cmd+V on macOS devices, Ctrl+V elsewhere (so Cmd+V on a Mac pastes on Windows too) |
 | `sendChat(text)` | a chat message to the remote user |
 | `requestScreenshot({ display?, timeoutMs? }): Promise<Blob>` | the device takes a screenshot of a display (default: the one shown) and sends it as a lossless PNG, grabbed before encoding, so without the codec's blur. Rejects with a `SessionError`: `screenshot-failed` (the device's own text), `screenshot-timeout` (no answer in 15 s by default; older RustDesk ignores the request), `state` (not connected) or `closed` |
@@ -292,13 +295,47 @@ Audio and frames:
 | `peerId` | the device id |
 | `state` | `SessionState` |
 | `settings` | current `SessionSettings` |
-| `peer` | `PeerSummary` after login: `hostname`, `username`, `platform`, `os`, `version`, `displays`, `currentDisplay`, `resolutions`, `codecs`, `codecs444`, `privacyModeSupported`, `sasEnabled`, `windowsSessions`, `currentWindowsSession` |
+| `peer` | `PeerSummary` after login: `hostname`, `username`, `platform`, `os`, `version`, `displays`, `currentDisplay`, `resolutions`, `codecs`, `codecs444`, `privacyModeSupported`, `sasEnabled`, `windowsSessions`, `currentWindowsSession`, `terminalSupported`, `virtualDisplays` |
 | `display` | the current `DisplayRect` |
 | `permission` | the permissions the remote side granted |
 | `canControl` | keyboard and mouse input is allowed right now |
+| `capabilities` | `PeerCapabilities`, or `null` until connected: what this device and its permissions allow right now (see [Capabilities](#capabilities)) |
 | `audioState` | see the `audio` event |
 | `connection` | `{ rendezvousUrl, relayUrl, tls }`: the endpoints in use and whether the relay WebSocket is `wss://` |
 | `closeInfo` | why it closed, once it has |
+
+### Capabilities
+
+`session.capabilities` sums up what the connected device can do with the
+permissions it granted, so a host does not have to check versions and
+platforms itself. It is computed on each read: read it again on the `peer`
+and `permission` events.
+
+| field | true when |
+|---|---|
+| `control` | keyboard and mouse are allowed |
+| `clipboard` | the text clipboard is allowed |
+| `clipboardImages` | clipboard allowed and RustDesk 1.3.0+ (Android 1.3.3+, not iOS). Also needs the `clipboardImages` setting |
+| `fileTransfer` | file transfer is allowed (`FileTransferSession`) |
+| `terminal` | the device offers its terminal (`TerminalSession`; RustDesk 1.4.1+, desktop OS, terminal allowed there) |
+| `deviceScreenshot` | `requestScreenshot()` works: RustDesk 1.4.0+ |
+| `audio` | remote audio is allowed |
+| `recording` | the device lets this side record the session |
+| `privacyMode` | the device supports privacy mode and allows it |
+| `blockInput` | Windows, and allowed |
+| `ctrlAltDel` | keyboard allowed, and on Windows RustDesk runs as a service |
+| `restart` | restarting the device is allowed |
+| `changeResolution` | the current display has resolutions to switch to |
+| `windowsSessions` | more than one Windows session to pick from |
+| `virtualDisplays` | `null`, or `{ impl: "rustdesk" \| "amyuni", plugged }`: a Windows device with RustDesk installed as a service. `plugged`: the virtual displays on now (1-based) |
+
+```ts
+session.on("connected", () => {
+  const caps = session.capabilities!;
+  if (caps.deviceScreenshot) showButton("Screenshot", () => session.requestScreenshot());
+  if (caps.virtualDisplays && !caps.virtualDisplays.plugged.length) session.setVirtualDisplay(1, true);
+});
+```
 
 ## Viewer
 
@@ -342,17 +379,20 @@ long press right-clicks, two fingers scroll and pinch zooms.
 | `setSoftKeyHandler(fn \| null)` | sees on-screen keyboard input first (text, or Enter / Backspace / Delete as `{ code, key }`); returning `true` consumes it, e.g. to press it with modifiers latched on your own keys bar |
 | `enterFullscreen(el?)`, `exitFullscreen()` | fullscreen with keyboard lock where supported (Esc, Alt+Tab go to the device) |
 | `screenshot(): Promise<Blob \| null>` | the current frame as PNG |
+| `captureStream(fps = 30): MediaStream` | the screen as drawn, for `MediaRecorder`. The remote cursor is a separate element, so it is in the stream only when the device draws it into the video. Stop the tracks when done |
 | `destroy()` | release input, remove the elements and the frame sink |
 
 | event | payload | description |
 |---|---|---|
 | `zoom` | `{ zoom }` | pinch zoom changed |
 | `focus` | `{ focused }` | keyboard capture changed |
-| `clipboardBlocked` | `{ text }` | the remote clipboard changed but the browser did not let us write the local one; offer a Copy button |
+| `clipboardBlocked` | `{ text, image? }` | the remote clipboard changed but the browser did not let us write the local one; offer a Copy button. `image` is the device's image as a PNG `Blob` (`clipboardImages`) |
 | `files` | `{ dataTransfer }` | files were pasted (Ctrl/Cmd+V) or dropped onto the screen. Read a drop synchronously: its `DataTransfer` expires after the event |
 
 Pasted text goes to the remote clipboard and the remote paste shortcut is
-pressed (`pasteShortcut()`). `normalizeWheel(e)` is exported too: it splits
+pressed (`pasteShortcut()`). With `clipboardImages` on, a pasted image (one
+image file; other formats are converted to PNG) goes to the remote clipboard
+the same way instead of the `files` event. `normalizeWheel(e)` is exported too: it splits
 wheel events into notch steps and smooth touchpad deltas.
 
 ## FileTransferSession

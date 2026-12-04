@@ -34,7 +34,9 @@ import { isModifierCode, KEYMAP, mapCode, peerOsFromPlatform } from "./keymap.js
 import { ConnType } from "./proto/rendezvous_pb.js";
 import {
   DEFAULT_SETTINGS,
+  type ClipboardImage,
   type DisplayRect,
+  type PeerCapabilities,
   type PeerSummary,
   type PermissionName,
   type ResolutionOption,
@@ -43,6 +45,7 @@ import {
   type SessionSettings,
   type SessionState,
   type SessionStats,
+  type VirtualDisplays,
 } from "./types.js";
 import { probeCodecs, VideoPipeline, type Codec, type CodecSupport } from "./video.js";
 import { inflateCapped } from "./zstd.js";
@@ -51,6 +54,10 @@ type OptInit = Exclude<MessageInitShape<typeof OptionMessageSchema>, OptionMessa
 
 export { CLIENT_VERSION, SessionError } from "./connector.js";
 const MAX_CLIPBOARD = 4 << 20;
+/** A 4K screenshot as raw RGBA is 33 MB. */
+export const MAX_CLIPBOARD_IMAGE = 40 << 20;
+/** setVirtualDisplay(ALL_VIRTUAL_DISPLAYS, false) plugs out every virtual display. */
+export const ALL_VIRTUAL_DISPLAYS = -1;
 
 export const MOUSE_TYPE = { move: 0, down: 1, up: 2, wheel: 3, trackpad: 4 } as const;
 export const MOUSE_BUTTON = { left: 1, right: 2, middle: 4, back: 8, forward: 16 } as const;
@@ -193,6 +200,36 @@ export class Session {
 
   get permission(): Readonly<Record<PermissionName, boolean>> {
     return this.permissions;
+  }
+
+  /**
+   * What this device and its permissions allow right now; null until
+   * connected. Recomputed on every read: re-read on `peer` and `permission`.
+   */
+  get capabilities(): PeerCapabilities | null {
+    const p = this.peerInfo;
+    if (!p || this.stateValue !== "connected") return null;
+    const perm = this.permissions;
+    const v = versionNumber(p.version);
+    const atLeast = (s: string) => v >= versionNumber(s);
+    const images = atLeast(p.os === "android" ? "1.3.3" : "1.3.0") && p.os !== "ios";
+    return {
+      control: perm.keyboard,
+      clipboard: perm.clipboard,
+      clipboardImages: perm.clipboard && images,
+      fileTransfer: perm.file,
+      terminal: p.terminalSupported,
+      deviceScreenshot: atLeast("1.4.0"),
+      audio: perm.audio,
+      recording: perm.recording,
+      privacyMode: p.privacyModeSupported && perm.privacyMode,
+      blockInput: p.os === "windows" && perm.blockInput,
+      ctrlAltDel: perm.keyboard && (p.os !== "windows" || p.sasEnabled),
+      restart: perm.restart,
+      changeResolution: this.resolutions.length > 0,
+      windowsSessions: p.windowsSessions.length > 1,
+      virtualDisplays: p.virtualDisplays,
+    };
   }
 
   /** True when keyboard/mouse input is currently allowed. */
@@ -351,6 +388,17 @@ export class Session {
     });
   }
 
+  /**
+   * Plugs a virtual display in or out (Windows, RustDesk installed as a
+   * service: see `capabilities.virtualDisplays`). "rustdesk": display 1–4;
+   * "amyuni": display 0 adds or removes one. `ALL_VIRTUAL_DISPLAYS` with
+   * on=false plugs out all of them. The device answers with a new display list
+   * (the `peer` event), or a `message` when it cannot.
+   */
+  setVirtualDisplay(display: number, on: boolean): void {
+    this.send({ union: { case: "misc", value: { union: { case: "toggleVirtualDisplay", value: { display, on } } } } });
+  }
+
   /** Switches the Windows session (RDP/multi-user hosts). */
   selectWindowsSession(sid: number): void {
     this.send({ union: { case: "misc", value: { union: { case: "selectedSid", value: sid } } } });
@@ -397,6 +445,19 @@ export class Session {
     const content = new TextEncoder().encode(text);
     if (content.length > MAX_CLIPBOARD) return;
     this.send({ union: { case: "clipboard", value: { content, format: ClipboardFormat.Text } } });
+  }
+
+  /**
+   * Puts a PNG image on the remote clipboard. Needs the clipboardImages
+   * setting and a device that takes images (`capabilities.clipboardImages`);
+   * returns false when nothing was sent.
+   */
+  sendClipboardImage(png: Uint8Array): boolean {
+    if (!this.canControl || this.settingsValue.disableClipboard || !this.settingsValue.clipboardImages) return false;
+    if (!this.capabilities?.clipboardImages) return false;
+    if (png.length === 0 || png.length > MAX_CLIPBOARD_IMAGE) return false;
+    this.send({ union: { case: "multiClipboards", value: { clipboards: [{ content: png, format: ClipboardFormat.ImagePng }] } } });
+    return true;
   }
 
   /** Types text on the remote side (IME / soft keyboard / paste-as-typing). */
@@ -626,8 +687,7 @@ export class Session {
         return;
       }
       case "peerInfo":
-        this.applyPeerInfo(u.value);
-        this.events.emit("peer", { peer: this.peerInfo! });
+        this.onDisplaysChanged(u.value);
         return;
       case "misc":
         this.onMisc(u.value);
@@ -669,36 +729,32 @@ export class Session {
     this.emitDisplay();
   }
 
+  private setDisplays(list: PeerInfo["displays"]): void {
+    this.displays = list.map((d, i) => ({
+      index: i,
+      x: d.x,
+      y: d.y,
+      width: d.width,
+      height: d.height,
+      name: d.name,
+      online: d.online,
+      cursorEmbedded: d.cursorEmbedded,
+      originalWidth: d.originalResolution?.width ?? 0,
+      originalHeight: d.originalResolution?.height ?? 0,
+      scale: d.scale || 1,
+    }));
+  }
+
   private applyPeerInfo(pi: PeerInfo): void {
     this.peerEncoding = pi.encoding ?? this.peerEncoding;
     if (pi.displays.length) {
-      this.displays = pi.displays.map((d, i) => ({
-        index: i,
-        x: d.x,
-        y: d.y,
-        width: d.width,
-        height: d.height,
-        name: d.name,
-        online: d.online,
-        cursorEmbedded: d.cursorEmbedded,
-        originalWidth: d.originalResolution?.width ?? 0,
-        originalHeight: d.originalResolution?.height ?? 0,
-        scale: d.scale || 1,
-      }));
+      this.setDisplays(pi.displays);
       this.displayIndex = Math.min(Math.max(0, pi.currentDisplay), this.displays.length - 1);
     }
     if (pi.resolutions) this.resolutions = pi.resolutions.resolutions.map((r) => ({ width: r.width, height: r.height }));
+    const extra = parseAdditions(pi.platformAdditions);
     let privacy = pi.features?.privacyMode ?? false;
-    if (pi.platformAdditions) {
-      try {
-        const extra = JSON.parse(pi.platformAdditions) as Record<string, unknown>;
-        if (Array.isArray(extra["supported_privacy_mode_impl"]) && extra["supported_privacy_mode_impl"].length) {
-          privacy = true;
-        }
-      } catch {
-        /* ignore */
-      }
-    }
+    if (Array.isArray(extra["supported_privacy_mode_impl"]) && extra["supported_privacy_mode_impl"].length) privacy = true;
     const os = peerOsFromPlatform(pi.platform);
     this.peerInfo = {
       id: this.peerId,
@@ -716,7 +772,31 @@ export class Session {
       sasEnabled: pi.sasEnabled,
       windowsSessions: (pi.windowsSessions?.sessions ?? []).map((s) => ({ sid: s.sid, name: s.name })),
       currentWindowsSession: pi.windowsSessions?.currentSid ?? 0,
+      terminalSupported: pi.features?.terminal ?? false,
+      virtualDisplays: os === "windows" && extra["is_installed"] !== false ? virtualDisplaysOf(extra) : null,
     };
+  }
+
+  /**
+   * A PeerInfo during the session: the device's monitors changed (one plugged
+   * in or out, a virtual display). It carries only the display list and the
+   * virtual displays (current_display is always 0 there): the rest of what
+   * we know about the device stays.
+   */
+  private onDisplaysChanged(pi: PeerInfo): void {
+    if (!this.peerInfo) return;
+    if (pi.displays.length) {
+      this.setDisplays(pi.displays);
+      if (this.displayIndex >= this.displays.length) this.displayIndex = 0;
+    }
+    const vd = this.peerInfo.virtualDisplays;
+    this.peerInfo = {
+      ...this.peerInfo,
+      displays: this.displays,
+      currentDisplay: this.displayIndex,
+      virtualDisplays: vd ? (virtualDisplaysOf(parseAdditions(pi.platformAdditions)) ?? { impl: vd.impl, plugged: [] }) : null,
+    };
+    this.events.emit("peer", { peer: this.peerInfo });
   }
 
   private usableCodecs(i444: boolean): Codec[] {
@@ -895,17 +975,10 @@ export class Session {
 
   private onClipboard(items: Clipboard[]): void {
     if (this.settingsValue.disableClipboard || this.settingsValue.viewOnly) return;
-    for (const c of items) {
-      if (c.format !== ClipboardFormat.Text) continue;
-      try {
-        const bytes = c.compress ? inflateCapped(c.content, MAX_CLIPBOARD) : c.content;
-        if (bytes.length > MAX_CLIPBOARD) continue;
-        this.events.emit("clipboard", { text: new TextDecoder().decode(bytes) });
-      } catch {
-        /* ignore malformed clipboard */
-      }
-      return;
-    }
+    const text = clipboardText(items);
+    const image = this.settingsValue.clipboardImages ? clipboardImage(items) : undefined;
+    if (image) this.events.emit("clipboard", { text: text ?? "", image });
+    else if (text !== undefined) this.events.emit("clipboard", { text });
   }
 
   private emitStats(): void {
@@ -1007,6 +1080,75 @@ export class Session {
     else if (code.startsWith("Alt")) this.mods.alt = down;
     else if (code.startsWith("Meta")) this.mods.meta = down;
   }
+}
+
+/** The first readable text item (the device sends text first). */
+function clipboardText(items: Clipboard[]): string | undefined {
+  for (const c of items) {
+    if (c.format !== ClipboardFormat.Text) continue;
+    try {
+      const bytes = c.compress ? inflateCapped(c.content, MAX_CLIPBOARD) : c.content;
+      if (bytes.length > MAX_CLIPBOARD) continue;
+      return new TextDecoder().decode(bytes);
+    } catch {
+      /* ignore malformed clipboard */
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+/** A PNG item if there is one, else raw RGBA (zstd-compressed by the device when that helps). */
+function clipboardImage(items: Clipboard[]): ClipboardImage | undefined {
+  const unpack = (c: Clipboard) => (c.compress ? inflateCapped(c.content, MAX_CLIPBOARD_IMAGE) : c.content);
+  for (const c of items) {
+    if (c.format !== ClipboardFormat.ImagePng) continue;
+    try {
+      const data = unpack(c);
+      if (data.length > 0 && data.length <= MAX_CLIPBOARD_IMAGE) return { format: "png", data };
+    } catch {
+      /* malformed */
+    }
+  }
+  for (const c of items) {
+    if (c.format !== ClipboardFormat.ImageRgba) continue;
+    try {
+      const data = unpack(c);
+      const { width, height } = c;
+      if (width > 0 && height > 0 && data.length === width * height * 4 && data.length <= MAX_CLIPBOARD_IMAGE) {
+        return { format: "rgba", data, width, height };
+      }
+    } catch {
+      /* malformed */
+    }
+  }
+  return undefined;
+}
+
+function parseAdditions(json: string): Record<string, unknown> {
+  if (!json) return {};
+  try {
+    const v = JSON.parse(json) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** RustDesk's platform_additions: idd_impl, rustdesk_virtual_displays (indices), amyuni_virtual_displays (a count). */
+function virtualDisplaysOf(extra: Record<string, unknown>): VirtualDisplays | null {
+  const impl = extra["idd_impl"];
+  if (impl === "rustdesk_idd") {
+    const list = extra["rustdesk_virtual_displays"];
+    const plugged = Array.isArray(list) ? list.filter((n): n is number => Number.isInteger(n) && n > 0) : [];
+    return { impl: "rustdesk", plugged: [...new Set(plugged)].sort((a, b) => a - b) };
+  }
+  if (impl === "amyuni_idd") {
+    const n = extra["amyuni_virtual_displays"];
+    const count = Number.isInteger(n) ? Math.min(Math.max(0, n as number), 4) : 0;
+    return { impl: "amyuni", plugged: Array.from({ length: count }, (_, i) => i + 1) };
+  }
+  return null;
 }
 
 function isPrintable(key: string): boolean {

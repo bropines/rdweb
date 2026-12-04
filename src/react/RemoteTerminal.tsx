@@ -633,7 +633,7 @@ export function RemoteTerminal(props: RemoteDesktopProps & { onReconnect: () => 
       if (p) setTitle(p.hostname ? `${p.hostname} · ${props.peerId}` : props.peerId);
       if (p) {
         pushRecent(props.peerId, p.hostname || undefined, storageKey);
-        props.onConnected?.(screenlessPeer(p));
+        props.onConnected?.(screenlessPeer(p, true));
       }
       setPeerOs(p?.os ?? "");
       // ConPTY repaints on resize itself: no reflow on top of it

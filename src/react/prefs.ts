@@ -25,6 +25,10 @@ export interface ViewPrefs {
   showStats: boolean;
   /** Screenshots taken by the device (lossless PNG) instead of the browser's frame. Off by default. */
   deviceScreenshot: boolean;
+  /** Reconnect by itself after the connection drops (not in "request approval" mode). Off by default. */
+  autoReconnect: boolean;
+  /** Offer "Record screen" (saved in this browser). Off by default. */
+  recording: boolean;
 }
 
 export interface ToolbarPrefs {
@@ -43,7 +47,15 @@ export interface WebClientPrefs {
 }
 
 export const DEFAULT_TOOLBAR: ToolbarPrefs = { pinned: null, keepOpen: false, position: 0.5 };
-export const DEFAULT_VIEW: ViewPrefs = { scaleMode: "fit", inputMode: null, zoomCursor: false, showStats: false, deviceScreenshot: false };
+export const DEFAULT_VIEW: ViewPrefs = {
+  scaleMode: "fit",
+  inputMode: null,
+  zoomCursor: false,
+  showStats: false,
+  deviceScreenshot: false,
+  autoReconnect: false,
+  recording: false,
+};
 
 const keys = (prefix: string) => ({
   prefs: `${prefix}.prefs`,

@@ -30,6 +30,12 @@ export interface SessionSettings {
   keyboardMode: KeyboardModeName;
   /** Swap Ctrl and Cmd (macOS browser controlling a non-mac peer and vice versa). */
   swapCtrlMeta: boolean;
+  /**
+   * Images in the clipboard both ways (RustDesk 1.3.0+ devices): the `clipboard`
+   * event carries the device's copied image, and `sendClipboardImage()` works.
+   * Off by default: text only, as before.
+   */
+  clipboardImages: boolean;
 }
 
 export const DEFAULT_SETTINGS: SessionSettings = {
@@ -48,6 +54,7 @@ export const DEFAULT_SETTINGS: SessionSettings = {
   showMyCursor: false,
   keyboardMode: "map",
   swapCtrlMeta: false,
+  clipboardImages: false,
 };
 
 export interface ServerConfig {
@@ -137,7 +144,61 @@ export interface PeerSummary {
   sasEnabled: boolean;
   windowsSessions: { sid: number; name: string }[];
   currentWindowsSession: number;
+  /** The device offers its terminal (RustDesk 1.4.1+, desktop OS, terminal allowed there). */
+  terminalSupported: boolean;
+  /**
+   * Virtual displays a Windows device can plug in (RustDesk installed as a
+   * service), or null. "rustdesk": up to 4 numbered displays, `plugged` lists
+   * the ones on (1-based); "amyuni": a count, `plugged` is [1..count].
+   */
+  virtualDisplays: VirtualDisplays | null;
 }
+
+export interface VirtualDisplays {
+  impl: "rustdesk" | "amyuni";
+  plugged: number[];
+}
+
+/**
+ * What this device and its permissions allow right now (`Session.capabilities`).
+ * Permissions can change during the session: re-read on the `peer` and
+ * `permission` events.
+ */
+export interface PeerCapabilities {
+  /** Keyboard and mouse (the device's keyboard permission). */
+  control: boolean;
+  /** Text clipboard both ways. */
+  clipboard: boolean;
+  /** Images in the clipboard (RustDesk 1.3.0+, Android 1.3.3+); also needs the clipboardImages setting. */
+  clipboardImages: boolean;
+  /** File transfer (a separate connection, FileTransferSession). */
+  fileTransfer: boolean;
+  /** A terminal connection (TerminalSession). */
+  terminal: boolean;
+  /** Session.requestScreenshot() (RustDesk 1.4.0+). */
+  deviceScreenshot: boolean;
+  /** Remote audio. */
+  audio: boolean;
+  /** The device lets this side record the session. */
+  recording: boolean;
+  privacyMode: boolean;
+  /** Block the remote user's input (Windows). */
+  blockInput: boolean;
+  /** Ctrl+Alt+Del reaches the device (on Windows only with RustDesk running as a service). */
+  ctrlAltDel: boolean;
+  restart: boolean;
+  /** changeResolution() has resolutions to choose from. */
+  changeResolution: boolean;
+  /** More than one Windows session to pick from (selectWindowsSession). */
+  windowsSessions: boolean;
+  /** setVirtualDisplay() (Windows, RustDesk installed as a service), with what is plugged in now. */
+  virtualDisplays: VirtualDisplays | null;
+}
+
+/** An image the device copied: PNG, or raw RGBA pixels (width × height × 4 bytes). */
+export type ClipboardImage =
+  | { format: "png"; data: Uint8Array }
+  | { format: "rgba"; data: Uint8Array; width: number; height: number };
 
 export type PermissionName =
   | "keyboard"
@@ -189,7 +250,11 @@ export interface SessionEventMap {
   frame: { frame: VideoFrame };
   cursorShape: { id: string };
   cursorPosition: { x: number; y: number };
-  clipboard: { text: string };
+  /**
+   * The remote clipboard changed. With the clipboardImages setting on, `image`
+   * is the device's copied image, and `text` may be "" (an image alone).
+   */
+  clipboard: { text: string; image?: ClipboardImage };
   permission: { name: PermissionName; enabled: boolean };
   message: { type: string; title: string; text: string; link: string };
   chat: { text: string };

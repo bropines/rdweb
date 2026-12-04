@@ -177,8 +177,11 @@ Built-in actions (`ActionId`): `settings`, `files`, `keyboard` (touch screens),
 `lockScreen`, `refresh`, `mute`, `viewOnly`, `remoteCursor`, `stats`,
 `clipboard` (send clipboard text), `typeText`, `chat`, `screenshot`, `privacy`
 and `blockInput` (where the device supports them), `fullscreen`,
-`forgetPassword` (when a password is saved), `restart` and `sound` (shown
-while the browser blocks audio until a click).
+`forgetPassword` (when a password is saved), `restart`, `sound` (shown
+while the browser blocks audio until a click), `record` (only with "Screen
+recording" on in the settings and when the device allows recording) and
+`virtualDisplays` (Windows devices with RustDesk installed as a service: plug
+virtual monitors in and out, for a computer without a screen).
 
 Pinned by default: `DEFAULT_PINNED_DESKTOP` (`settings`, `ctrlAltDel`,
 `viewMode`, `fullscreen`) with a mouse, `DEFAULT_PINNED_TOUCH` (`keyboard`,
@@ -209,10 +212,26 @@ or custom quality and frame rate, codec, remote resolution, true color
 (4:4:4), show remote cursor, scale the cursor with the view, follow the
 remote cursor or window focus, quality monitor, screenshots from the
 device (off by default: the screenshot action then asks the device for a
-lossless PNG instead of saving the browser's frame). Control: pointer input
-(mouse, touchpad, touch), keyboard mode (map, translate, legacy), swap
-Ctrl and Cmd/Win, view only, mute, clipboard, lock after the session ends,
-privacy mode and block user input.
+lossless PNG instead of saving the browser's frame), screen recording (off
+by default: adds `record` to the toolbar; the video is made and saved in the
+browser, without sound, and stops by itself at 1 GB or when the session ends).
+Control: pointer input (mouse, touchpad, touch), keyboard mode (map,
+translate, legacy), swap Ctrl and Cmd/Win, view only, mute, clipboard, images
+in the clipboard (off by default; RustDesk 1.3+: an image copied on the device
+can be pasted locally, and an image pasted onto the screen goes to the
+device's clipboard instead of the upload dialog), lock after the session ends,
+reconnect automatically (off by default, see below), privacy mode and block
+user input.
+
+Reconnect automatically: after a drop worth retrying (network, a device that
+went offline or is restarting) the session tries again after 1, 2, 4, 8, 15
+and then 30 seconds, eight tries in all (about two minutes), with **Reconnect
+now** and **Cancel** on the screen meanwhile. It never retries after our own
+disconnect, a refusal, a session that was waiting for the remote user to
+accept, or in "Request approval" mode, where each try would ask the remote
+user again. A session that stayed up for 30 seconds starts a new count. Each
+try goes through `onReconnect` when the host passes it (the count survives the
+host's remount), otherwise the component remounts itself.
 
 What a session changes is remembered for that device (like the desktop
 client's per-device settings); devices without settings of their own use the

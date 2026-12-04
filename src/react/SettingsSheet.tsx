@@ -194,6 +194,7 @@ function useSettingsGroups(p: SettingsFieldsProps): { display: ReactNode; contro
       <Toggle label={t("settings.followRemoteWindow")} checked={s.followRemoteWindow} onChange={(v) => p.onSettings({ followRemoteWindow: v })} />
       <Toggle label={t("settings.showStats")} checked={p.view.showStats} onChange={(v) => p.onView({ showStats: v })} />
       <Toggle label={t("settings.deviceScreenshot")} hint={t("settings.deviceScreenshotHint")} checked={p.view.deviceScreenshot} onChange={(v) => p.onView({ deviceScreenshot: v })} />
+      <Toggle label={t("settings.recording")} hint={t("settings.recordingHint")} checked={p.view.recording} onChange={(v) => p.onView({ recording: v })} />
     </>
   );
   const control = (
@@ -224,7 +225,15 @@ function useSettingsGroups(p: SettingsFieldsProps): { display: ReactNode; contro
       {sess && <Toggle label={t("settings.viewOnly")} checked={s.viewOnly} onChange={(v) => p.onSettings({ viewOnly: v })} />}
       <Toggle label={t("settings.mute")} checked={s.disableAudio} onChange={(v) => p.onSettings({ disableAudio: v })} />
       <Toggle label={t("settings.disableClipboard")} checked={s.disableClipboard} onChange={(v) => p.onSettings({ disableClipboard: v })} />
+      <Toggle
+        label={t("settings.clipboardImages")}
+        hint={t("settings.clipboardImagesHint")}
+        checked={s.clipboardImages}
+        disabled={s.disableClipboard}
+        onChange={(v) => p.onSettings({ clipboardImages: v })}
+      />
       <Toggle label={t("settings.lockAfterSession")} checked={s.lockAfterSessionEnd} onChange={(v) => p.onSettings({ lockAfterSessionEnd: v })} />
+      <Toggle label={t("settings.autoReconnect")} hint={t("settings.autoReconnectHint")} checked={p.view.autoReconnect} onChange={(v) => p.onView({ autoReconnect: v })} />
       {sess?.canPrivacy && <Toggle label={t("settings.privacyMode")} checked={sess.privacyOn} onChange={sess.onPrivacy} />}
       {sess?.canBlockInput && <Toggle label={t("settings.blockInput")} checked={sess.blockInputOn} onChange={sess.onBlockInput} />}
     </>

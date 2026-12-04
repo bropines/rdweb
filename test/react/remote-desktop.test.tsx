@@ -2,6 +2,7 @@
 import "./setup-dom.js";
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PeerSummary, SessionOptions } from "../../src/index.js";
@@ -20,6 +21,7 @@ const fakes = vi.hoisted(() => {
     submitTwoFactor = vi.fn();
     resumeAudio = vi.fn();
     switchDisplay = vi.fn();
+    setVirtualDisplay = vi.fn();
     audioState = "off";
     constructor(public opts: SessionOptions) {
       FakeSession.all.push(this);
@@ -103,6 +105,8 @@ const peer: PeerSummary = {
   sasEnabled: false,
   windowsSessions: [],
   currentWindowsSession: 0,
+  terminalSupported: false,
+  virtualDisplays: null,
 };
 const session = () => fakes.FakeSession.all.at(-1)!;
 
@@ -370,5 +374,143 @@ describe("<RemoteDesktop>", () => {
     expect(session().switchDisplay).toHaveBeenCalledTimes(1);
     expect(session().switchDisplay).toHaveBeenCalledWith(2);
     expect(screen.queryByRole("dialog", { name: "Monitor" })).toBeNull();
+  });
+});
+
+describe("<RemoteDesktop> 0.12", () => {
+  const connect = async (p: PeerSummary = peer) => {
+    act(() => session().emit("state", { state: "connected" }));
+    await act(async () => session().emit("connected", { peer: p, rememberedHash: null }));
+  };
+  const drop = (retryable = true) =>
+    act(() => {
+      session().emit("state", { state: "closed" });
+      session().emit("close", { reason: "connection lost", remote: true, retryable });
+    });
+  const prefs = (view: Record<string, unknown>, toolbar: Record<string, unknown> = {}) =>
+    localStorage.setItem("rdweb.prefs", JSON.stringify({ view, toolbar }));
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("automatic reconnect", () => {
+    it("is off by default: a drop shows the Reconnect button and nothing more", async () => {
+      vi.useFakeTimers();
+      render(<RemoteDesktop peerId="1" server={server} onLeave={vi.fn()} />);
+      await connect();
+      drop();
+      expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(200_000));
+      expect(fakes.FakeSession.all).toHaveLength(1);
+    });
+
+    it("retries with growing pauses, keeps counting through failed attempts, and gives up", async () => {
+      vi.useFakeTimers();
+      prefs({ autoReconnect: true });
+      render(<RemoteDesktop peerId="1" server={server} onLeave={vi.fn()} />);
+      await connect();
+      drop();
+      expect(screen.getByText("Reconnecting in 1 s (attempt 1 of 8)")).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(fakes.FakeSession.all).toHaveLength(2);
+      // the device is still offline: the attempt fails before connecting
+      drop();
+      expect(screen.getByText("Reconnecting in 2 s (attempt 2 of 8)")).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(2000));
+      expect(fakes.FakeSession.all).toHaveLength(3);
+      for (let i = 3; i <= 8; i++) {
+        drop();
+        act(() => void vi.advanceTimersByTime(30_000));
+      }
+      expect(fakes.FakeSession.all).toHaveLength(9);
+      // the last attempt fails too: the usual overlay, no more tries
+      drop();
+      expect(screen.queryByText(/Reconnecting in/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(200_000));
+      expect(fakes.FakeSession.all).toHaveLength(9);
+    });
+
+    it("a session that stayed up starts over; Cancel stops the chain", async () => {
+      vi.useFakeTimers();
+      prefs({ autoReconnect: true });
+      render(<RemoteDesktop peerId="1" server={server} onLeave={vi.fn()} />);
+      await connect();
+      drop();
+      act(() => void vi.advanceTimersByTime(1000));
+      await connect();
+      act(() => void vi.advanceTimersByTime(60_000));
+      drop();
+      expect(screen.getByText("Reconnecting in 1 s (attempt 1 of 8)")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(200_000));
+      expect(fakes.FakeSession.all).toHaveLength(2);
+    });
+
+    it("never after our own disconnect, a refusal, while waiting for approval, or in request-approval mode", async () => {
+      vi.useFakeTimers();
+      prefs({ autoReconnect: true });
+      render(<RemoteDesktop peerId="1" server={server} onLeave={vi.fn()} />);
+      await connect();
+      drop(false);
+      expect(screen.queryByText(/Reconnecting in/)).toBeNull();
+      cleanup();
+
+      render(<RemoteDesktop peerId="2" server={server} onLeave={vi.fn()} />);
+      act(() => session().emit("waitingForApproval"));
+      drop();
+      expect(screen.queryByText(/Reconnecting in/)).toBeNull();
+      cleanup();
+
+      render(<RemoteDesktop peerId="3" server={server} onLeave={vi.fn()} requestApproval />);
+      await connect();
+      drop();
+      expect(screen.queryByText(/Reconnecting in/)).toBeNull();
+      act(() => void vi.advanceTimersByTime(200_000));
+      expect(fakes.FakeSession.all).toHaveLength(3);
+    });
+
+    it("goes through the host's onReconnect, and the chain survives the host's remount", async () => {
+      vi.useFakeTimers();
+      prefs({ autoReconnect: true });
+      function Host() {
+        const [n, setN] = useState(0);
+        return <RemoteDesktop key={n} peerId="1" server={server} onLeave={vi.fn()} onReconnect={() => setN((x) => x + 1)} />;
+      }
+      render(<Host />);
+      await connect();
+      drop();
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(fakes.FakeSession.all).toHaveLength(2);
+      drop();
+      expect(screen.getByText("Reconnecting in 2 s (attempt 2 of 8)")).toBeTruthy();
+    });
+  });
+
+  it("virtual displays: offered only by a device that has them; toggles and removes all", async () => {
+    prefs({}, { pinned: ["virtualDisplays"] });
+    render(<RemoteDesktop peerId="1" server={server} onLeave={vi.fn()} />);
+    const bar = () => screen.getByRole("toolbar", { name: "office-pc" });
+    await connect();
+    expect(within(bar()).queryByRole("button", { name: "Virtual displays" })).toBeNull();
+    await connect({ ...peer, virtualDisplays: { impl: "rustdesk", plugged: [1] } });
+    fireEvent.click(within(bar()).getByRole("button", { name: "Virtual displays" }));
+    const dlg = screen.getByRole("dialog", { name: "Virtual displays" });
+    expect(within(dlg).getByRole("checkbox", { name: "Virtual display 1" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(dlg).getByRole("checkbox", { name: "Virtual display 2" }));
+    expect(session().setVirtualDisplay).toHaveBeenLastCalledWith(2, true);
+    fireEvent.click(within(dlg).getByRole("checkbox", { name: "Virtual display 1" }));
+    expect(session().setVirtualDisplay).toHaveBeenLastCalledWith(1, false);
+    fireEvent.click(within(dlg).getByRole("button", { name: "Remove all" }));
+    expect(session().setVirtualDisplay).toHaveBeenLastCalledWith(-1, false);
+  });
+
+  it("recording is offered only when turned on in the settings", async () => {
+    prefs({}, { pinned: ["record"] });
+    render(<RemoteDesktop peerId="1" server={server} onLeave={vi.fn()} />);
+    await connect();
+    expect(screen.queryByRole("button", { name: "Record screen" })).toBeNull();
   });
 });

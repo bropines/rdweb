@@ -60,8 +60,12 @@ with WebCodecs. It is three things:
   IME input, Ctrl+Alt+Del, lock screen, fullscreen with keyboard lock.
 - Clipboard text both ways, Opus audio, chat, screenshots. Pasting or
   dropping files onto the screen uploads them.
+- Opt-in: images in the clipboard both ways, lossless screenshots taken by
+  the device, screen recording in the browser, reconnecting by itself after
+  a drop.
 - View only, privacy mode, block user input, lock after the session,
-  follow the remote cursor or window, remote cursor shapes.
+  follow the remote cursor or window, remote cursor shapes, virtual displays
+  for Windows computers without a screen.
 - A floating toolbar with pinnable actions, connection details and a quality
   monitor.
 
