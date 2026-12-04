@@ -207,7 +207,9 @@ danger?, forcePinned? }`; `icon` is a lucide-react icon component.
 Display: monitor, view (fit, original size, stretch), image quality presets
 or custom quality and frame rate, codec, remote resolution, true color
 (4:4:4), show remote cursor, scale the cursor with the view, follow the
-remote cursor or window focus, quality monitor. Control: pointer input
+remote cursor or window focus, quality monitor, screenshots from the
+device (off by default: the screenshot action then asks the device for a
+lossless PNG instead of saving the browser's frame). Control: pointer input
 (mouse, touchpad, touch), keyboard mode (map, translate, legacy), swap
 Ctrl and Cmd/Win, view only, mute, clipboard, lock after the session ends,
 privacy mode and block user input.

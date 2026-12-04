@@ -193,6 +193,7 @@ function useSettingsGroups(p: SettingsFieldsProps): { display: ReactNode; contro
       <Toggle label={t("settings.followRemoteCursor")} checked={s.followRemoteCursor} onChange={(v) => p.onSettings({ followRemoteCursor: v })} />
       <Toggle label={t("settings.followRemoteWindow")} checked={s.followRemoteWindow} onChange={(v) => p.onSettings({ followRemoteWindow: v })} />
       <Toggle label={t("settings.showStats")} checked={p.view.showStats} onChange={(v) => p.onView({ showStats: v })} />
+      <Toggle label={t("settings.deviceScreenshot")} hint={t("settings.deviceScreenshotHint")} checked={p.view.deviceScreenshot} onChange={(v) => p.onView({ deviceScreenshot: v })} />
     </>
   );
   const control = (

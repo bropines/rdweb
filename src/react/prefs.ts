@@ -23,6 +23,8 @@ export interface ViewPrefs {
   inputMode: InputMode | null;
   zoomCursor: boolean;
   showStats: boolean;
+  /** Screenshots taken by the device (lossless PNG) instead of the browser's frame. Off by default. */
+  deviceScreenshot: boolean;
 }
 
 export interface ToolbarPrefs {
@@ -41,7 +43,7 @@ export interface WebClientPrefs {
 }
 
 export const DEFAULT_TOOLBAR: ToolbarPrefs = { pinned: null, keepOpen: false, position: 0.5 };
-export const DEFAULT_VIEW: ViewPrefs = { scaleMode: "fit", inputMode: null, zoomCursor: false, showStats: false };
+export const DEFAULT_VIEW: ViewPrefs = { scaleMode: "fit", inputMode: null, zoomCursor: false, showStats: false, deviceScreenshot: false };
 
 const keys = (prefix: string) => ({
   prefs: `${prefix}.prefs`,

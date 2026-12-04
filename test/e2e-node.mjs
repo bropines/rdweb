@@ -4,6 +4,11 @@
 //   RDWEB_ID_URL=wss://host/ws/id RDWEB_RELAY_URL=wss://host/ws/relay \
 //   RDWEB_KEY=<server public key> RDWEB_PEER=<id> RDWEB_PASSWORD=<pwd> \
 //   node test/e2e-node.mjs
+//
+// RDWEB_REQUEST_APPROVAL=1 sends no password and waits for the remote user to
+// accept; RDWEB_SCREENSHOT=<file.png> asks the device for a screenshot once
+// connected and saves it.
+import { writeFileSync } from "node:fs";
 import { Session } from "../dist/index.js";
 globalThis.RDWEB_DEBUG = process.env.RDWEB_DEBUG === "1";
 
@@ -17,6 +22,7 @@ const session = new Session({
     key: env("RDWEB_KEY"),
   },
   myName: "rdweb e2e",
+  requestApproval: env("RDWEB_REQUEST_APPROVAL", "0") === "1",
   settings: { imageQuality: env("RDWEB_QUALITY", "balanced"), codec: env("RDWEB_CODEC", "auto") },
 });
 const t0 = Date.now();
@@ -51,6 +57,18 @@ try {
   const d = session.display;
   if (d && env("RDWEB_MOVE", "1") === "1") {
     session.mouseMove(d.x + d.width / 2, d.y + d.height / 2);
+  }
+  const shotFile = env("RDWEB_SCREENSHOT");
+  if (shotFile) {
+    const t = Date.now();
+    try {
+      const png = new Uint8Array(await (await session.requestScreenshot()).arrayBuffer());
+      writeFileSync(shotFile, png);
+      log("screenshot", png.length, "bytes in", Date.now() - t, "ms ->", shotFile);
+    } catch (e) {
+      log("screenshot failed:", e.code, e.message);
+      process.exitCode = 1;
+    }
   }
   await new Promise((r) => setTimeout(r, seconds * 1000));
   session.close("e2e done");

@@ -50,7 +50,7 @@ describe("prefs storage", () => {
     expect(p.settings.codec).toBe("vp9");
     expect(p.settings.viewOnly).toBe(false); // never restored
     expect(p.settings.keyboardMode).toBe("map"); // defaults fill the gaps
-    expect(p.view).toEqual({ scaleMode: "original", inputMode: "touch", zoomCursor: true, showStats: true });
+    expect(p.view).toEqual({ scaleMode: "original", inputMode: "touch", zoomCursor: true, showStats: true, deviceScreenshot: false });
     expect(p.toolbar).toEqual({ pinned: ["files", "chat"], keepOpen: true, position: 0.3 });
     expect(loadRememberedHash(KEY, "123456789", "rdpanel.webclient")).toEqual(hash);
     expect(loadRecent("rdpanel.webclient")).toEqual([{ id: "123456789", name: "office", at: 1 }]);
