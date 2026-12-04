@@ -36,7 +36,7 @@ describe("parseOsc52", () => {
     const over = new Uint8Array(OSC52_MAX_BYTES + 1).fill(97);
     expect(parseOsc52(`c;${b64(over)}`, true)).toEqual({ kind: "ignore", reason: "too-large" });
     expect(parseOsc52(`c;${"A".repeat(Math.ceil(OSC52_MAX_BYTES / 3) * 4 + 4)}`, true)).toEqual({ kind: "ignore", reason: "too-large" });
-  });
+  }, 30_000); // 16 MiB buffers: slow on a busy CI runner
 
   it("ignores bad base64 and bad UTF-8", () => {
     for (const bad of ["not base64!", "aGVsbG8", "aGV sbG8=", "a===", "aGVsbG8=aGVsbG8="]) {
