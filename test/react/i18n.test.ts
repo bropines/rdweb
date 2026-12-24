@@ -21,17 +21,20 @@ const vars = (s: string) => [...s.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]).s
 const en = messages.en as unknown as Tree;
 const ru = messages.ru as unknown as Tree;
 const zh = messages.zh as unknown as Tree;
+const hu = messages.hu as unknown as Tree;
 
 describe("messages", () => {
-  it("ru and zh have exactly the same keys as en (modulo plural forms)", () => {
+  it("ru, zh and hu have exactly the same keys as en (modulo plural forms)", () => {
     expect(baseKeys(ru)).toEqual(baseKeys(en));
     expect(baseKeys(zh)).toEqual(baseKeys(en));
+    expect(baseKeys(hu)).toEqual(baseKeys(en));
   });
 
   it("plural keys have every form the language needs", () => {
     const enKeys = Object.keys(flat(en));
     const ruKeys = new Set(Object.keys(flat(ru)));
     const zhKeys = new Set(Object.keys(flat(zh)));
+    const huKeys = new Set(Object.keys(flat(hu)));
     const plurals = [...new Set(enKeys.filter((k) => PLURAL.test(k)).map((k) => k.replace(PLURAL, "")))];
     expect(plurals.length).toBeGreaterThan(0);
     for (const base of plurals) {
@@ -39,6 +42,7 @@ describe("messages", () => {
       expect(enKeys).toContain(`${base}_other`);
       for (const form of ["one", "few", "many", "other"]) expect(ruKeys.has(`${base}_${form}`), `${base}_${form}`).toBe(true);
       for (const form of ["one", "other"]) expect(zhKeys.has(`${base}_${form}`), `zh:${base}_${form}`).toBe(true);
+      for (const form of ["one", "other"]) expect(huKeys.has(`${base}_${form}`), `hu:${base}_${form}`).toBe(true);
     }
   });
 
@@ -46,8 +50,9 @@ describe("messages", () => {
     const e = flat(en);
     const r = flat(ru);
     const z = flat(zh);
-    for (const [k, v] of [...Object.entries(e), ...Object.entries(r), ...Object.entries(z)]) expect(v.trim(), k).not.toBe("");
-    for (const [k, v] of [...Object.entries(r), ...Object.entries(z)]) {
+    const h = flat(hu);
+    for (const [k, v] of [...Object.entries(e), ...Object.entries(r), ...Object.entries(z), ...Object.entries(h)]) expect(v.trim(), k).not.toBe("");
+    for (const [k, v] of [...Object.entries(r), ...Object.entries(z), ...Object.entries(h)]) {
       const enValue = e[k] ?? e[k.replace(PLURAL, "_other")];
       expect(enValue, k).toBeDefined();
       expect(vars(v), k).toEqual(vars(enValue!));
@@ -79,6 +84,7 @@ describe("createTranslator", () => {
   it("resolves languages", () => {
     expect(resolveLang("ru-RU")).toBe("ru");
     expect(resolveLang("zh-CN")).toBe("zh");
+    expect(resolveLang("hu-HU")).toBe("hu");
     expect(resolveLang("de")).toBe("en");
     expect(resolveLang(undefined)).toBe("en");
   });

@@ -1,18 +1,19 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import { en, type Messages } from "./en.js";
+import { hu } from "./hu.js";
 import { ru } from "./ru.js";
 import { zh } from "./zh.js";
 
 export type { Messages };
 
-export type Lang = "en" | "ru" | "zh";
+export type Lang = "en" | "ru" | "zh" | "hu";
 
 /** Any subset of a message catalog, for overriding single strings. */
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends string ? string : DeepPartial<T[K]> };
 
 /** Built-in catalogs. Every language must have every key English has (checked by the compiler and a test). */
-export const messages: Record<Lang, Messages> = { en, ru, zh };
+export const messages: Record<Lang, Messages> = { en, ru, zh, hu };
 
 export interface TranslateOptions {
   /** Selects the plural form (`key_one`, `key_few`, ...) and fills `{{count}}`. */
@@ -25,11 +26,12 @@ export interface TranslateOptions {
 /** `t("files.selected", { count: 3 })`, `t("errors.network", { detail })`. */
 export type Translate = (key: string, vars?: TranslateOptions) => string;
 
-/** "ru-RU" → "ru", "zh-CN" → "zh"; anything unknown → "en". */
+/** "ru-RU" → "ru", "zh-CN" → "zh", "hu-HU" → "hu"; anything unknown → "en". */
 export function resolveLang(lang: string | undefined | null): Lang {
   const base = (lang ?? "").toLowerCase().split(/[-_]/)[0];
   if (base === "ru") return "ru";
   if (base === "zh") return "zh";
+  if (base === "hu") return "hu";
   return "en";
 }
 
