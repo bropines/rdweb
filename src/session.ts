@@ -732,6 +732,7 @@ export class Session {
       },
       () => this.requestKeyFrame(false),
       (e) => console.warn("rdweb:", e.message),
+      (codec) => this.onCodecFailed(codec),
     );
     this.audio.setMuted(this.settingsValue.disableAudio);
     this.setState("connected");
@@ -971,6 +972,26 @@ export class Session {
     }
     const chroma444 = this.settingsValue.trueColor && this.codecSupport.decode444.has(codec);
     for (const f of u.value.frames) this.video.push(codec, f.data, f.key, chroma444 && is444Frame(codec, f.data));
+  }
+
+  /**
+   * The browser cannot decode this codec after all:
+   * stop offering it, so the peer switches to another one and sends a key
+   * frame. The probe result is shared by every session on the page, hence
+   * the copy.
+   */
+  private onCodecFailed(codec: Codec): void {
+    const without = (set: Set<Codec>) => new Set([...set].filter((c) => c !== codec));
+    this.codecSupport = { decode: without(this.codecSupport.decode), decode444: without(this.codecSupport.decode444) };
+    if (this.stateValue === "connected") {
+      const opt: OptInit = { supportedDecoding: this.supportedDecoding(this.settingsValue) };
+      this.send({ union: { case: "misc", value: { union: { case: "option", value: opt } } } });
+    }
+    if (this.peerInfo) {
+      this.peerInfo = { ...this.peerInfo, codecs: this.usableCodecs(false), codecs444: this.usableCodecs(true) };
+      this.events.emit("peer", { peer: this.peerInfo });
+    }
+    this.events.emit("codecFailed", { codec });
   }
 
   private requestKeyFrame(force: boolean): void {

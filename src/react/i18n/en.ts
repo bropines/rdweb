@@ -41,6 +41,7 @@ export const en = {
   send: "Send",
   enableSound: "Enable sound",
   audioBlocked: "Sound is blocked by the browser — click the screen or the sound button",
+  codecFailed: "This browser cannot decode {{codec}} from this device; switched to another codec",
   screenshot: "Save screenshot",
   screenshotFailed: "The device did not take the screenshot: {{detail}}",
   screenshotTimeout: "The device did not answer the screenshot request. Its RustDesk may be too old: turn off \"Screenshots from the device\" in the settings.",

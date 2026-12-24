@@ -38,6 +38,7 @@ export const zh: Messages = {
   send: "发送",
   enableSound: "启用声音",
   audioBlocked: "浏览器已阻止播放声音。请点击画面或声音按钮。",
+  codecFailed: "此浏览器无法解码该设备的 {{codec}}，已切换到其他编解码器。",
   screenshot: "保存截图",
   screenshotFailed: "设备未能截图：{{detail}}",
   screenshotTimeout: "设备未响应截图请求，可能是 RustDesk 版本较旧。请在设置中关闭「在远程设备上截图」。",

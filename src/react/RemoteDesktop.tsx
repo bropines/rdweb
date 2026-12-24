@@ -492,6 +492,7 @@ function RemoteSession(props: RemoteDesktopProps & { onReconnect: () => void; on
         else toast.info(body);
       }),
       session.on("chat", ({ text }) => toast(t("chatFromRemote"), { description: text, duration: 10_000 })),
+      session.on("codecFailed", ({ codec }) => toast.info(t("codecFailed", { codec: codec.toUpperCase() }))),
       session.on("close", (info) => {
         setClosed(info);
         setDialog("none");

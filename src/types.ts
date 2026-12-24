@@ -261,6 +261,11 @@ export interface SessionEventMap {
   privacyMode: { on: boolean; message: string };
   blockInput: { on: boolean; message: string };
   stats: SessionStats;
+  /**
+   * The browser could not decode this codec (two decoder errors in a row);
+   * the session no longer offers it and the peer switches to another one.
+   */
+  codecFailed: { codec: Codec };
   /** Remote audio: "blocked" means the browser waits for a user gesture (Session.resumeAudio). */
   audio: { state: import("./audio.js").AudioState };
   close: CloseInfo;

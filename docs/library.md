@@ -230,6 +230,7 @@ listener that throws is logged and does not affect the session.
 | `chat` | `{ text }` | a chat message from the remote user |
 | `privacyMode` | `{ on, message }` | privacy mode state |
 | `blockInput` | `{ on, message }` | block-user-input state |
+| `codecFailed` | `{ codec }` | the browser could not decode this codec (two decoder errors in a row, e.g. a GPU that cannot handle the stream although `isConfigSupported()` said yes); the session stops offering it and the device switches to another |
 | `stats` | `SessionStats` | once a second while connected: codec, 4:4:4, size, fps, kbps, decoded/received/dropped frames, round trip (`delayMs`) and the device's target bitrate |
 | `audio` | `{ state }` | `"off"`, `"blocked"` (the browser waits for a user gesture, call `resumeAudio()`), `"playing"` or `"unsupported"` |
 | `close` | `CloseInfo` | `{ reason, remote, retryable }`: who ended it, and whether reconnecting makes sense |

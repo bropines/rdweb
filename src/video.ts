@@ -94,6 +94,14 @@ export class VideoPipeline {
   private needKey = true;
   private closed = false;
   private ts = 0;
+  /**
+   * Decoder errors since the last decoded frame. Some browsers say yes to a
+   * codec in isConfigSupported() and then fail on every frame (an old GPU and
+   * a 2560x1440 H.264 stream, say); a second error in a row gives the codec up.
+   */
+  private errorsInRow = 0;
+  /** Codecs given up: their frames are dropped until the peer switches. */
+  private readonly failed = new Set<Codec>();
 
   private decoded = 0;
   private received = 0;
@@ -111,6 +119,8 @@ export class VideoPipeline {
     /** Called when we need a key frame (decoder reset, overload, error). */
     private readonly requestKeyFrame: () => void,
     private readonly onError: (err: Error) => void = () => {},
+    /** Called once when a codec cannot be decoded at all; the peer should switch to another. */
+    private readonly onCodecFailed: (codec: Codec) => void = () => {},
   ) {}
 
   /** Feeds one encoded frame. */
@@ -120,6 +130,11 @@ export class VideoPipeline {
     this.received++;
     this.rollWindow();
     if (!isWebCodecsAvailable()) return;
+    if (this.failed.has(codec)) {
+      // waiting for the peer to switch to another codec
+      this.dropped++;
+      return;
+    }
     if (!this.decoder || this.decoder.state === "closed" || codec !== this.codec || chroma444 !== this.chroma444) {
       this.configure(codec, chroma444);
     }
@@ -141,8 +156,7 @@ export class VideoPipeline {
       this.needKey = false;
     } catch (e) {
       this.dropped++;
-      this.needKey = true;
-      this.onError(e instanceof Error ? e : new Error(String(e)));
+      this.decoderFailed(codec, e instanceof Error ? e : new Error(String(e)));
       this.reset();
     }
   }
@@ -198,6 +212,7 @@ export class VideoPipeline {
         /* ignore */
       }
     }
+    if (codec !== this.codec) this.errorsInRow = 0;
     this.codec = codec;
     this.chroma444 = chroma444;
     this.needKey = true;
@@ -208,6 +223,7 @@ export class VideoPipeline {
           return;
         }
         this.decoded++;
+        this.errorsInRow = 0;
         this.winFrames++;
         this.width = frame.displayWidth;
         this.height = frame.displayHeight;
@@ -215,7 +231,7 @@ export class VideoPipeline {
       },
       error: (e) => {
         if (decoder !== this.decoder) return;
-        this.onError(new Error(`video decoder: ${e.message}`));
+        this.decoderFailed(codec, new Error(`video decoder: ${e.message}`));
         this.decoder = null;
         this.needKey = true;
         this.requestKeyFrame();
@@ -223,6 +239,21 @@ export class VideoPipeline {
     });
     decoder.configure({ codec: codecString(codec, chroma444), optimizeForLatency: true });
     this.decoder = decoder;
+  }
+
+  /**
+   * A decoder error. One may be a damaged frame: the next key frame decides.
+   * A second one before any frame was decoded gives the codec up, so the
+   * session can ask the peer for another; otherwise the same decoder fails on
+   * every key frame and the view stays black or frozen.
+   */
+  private decoderFailed(codec: Codec, err: Error): void {
+    this.onError(err);
+    if (this.failed.has(codec)) return;
+    this.errorsInRow++;
+    if (this.errorsInRow < 2) return;
+    this.failed.add(codec);
+    this.onCodecFailed(codec);
   }
 
   private rollWindow(): void {
