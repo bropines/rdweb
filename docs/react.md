@@ -77,7 +77,7 @@ shows them, or render rdweb's `Toaster` if the host has none.
 | `server` | `ServerConfig` | all | hbbs/hbbr WebSocket endpoints and the server key, see [library.md](library.md#serverconfig) |
 | `onLeave` | `() => void` | all | required: "Back" in the toolbar and after the session ended |
 | `mode` | `"desktop" \| "files" \| "terminal"` | | default `"desktop"`. `"files"`: only the file manager (a file transfer connection, no screen). `"terminal"`: only remote shells |
-| `lang` | `"en" \| "ru" \| "zh" \| "hu" \| "de"` | all | UI language, default `"en"` |
+| `lang` | `"en" \| "ru" \| "zh" \| "hu" \| "de" \| "es"` | all | UI language, default `"en"` |
 | `messages` | `DeepPartial<Messages>` | all | override single strings, e.g. `{ toolbar: { back: "Back to the panel" } }` |
 | `credentials` | `RemoteDesktopCredentials \| null` | all | saved logins the host found, see [Saved logins](#saved-logins) |
 | `requestApproval` | `boolean` | all | "Request approval": send no password from any source and wait for the remote user to accept; default off. See [Request approval](#request-approval) |
@@ -466,12 +466,12 @@ the plaintext passwords its first version stored (`migrateStorage`).
 
 ## Translations
 
-English, Russian, Chinese (Simplified), Hungarian and German are built in,
-with the same keys (a test checks it); plurals use `Intl.PluralRules`. There is no i18next dependency.
+English, Russian, Chinese (Simplified), Hungarian, German and Spanish are
+built in, with the same keys (a test checks it); plurals use `Intl.PluralRules`. There is no i18next dependency.
 
 - `lang` picks the catalog; `messages` overrides single strings.
-- `messages.en`, `messages.ru`, `messages.zh`, `messages.hu` and `messages.de`
-  are the catalogs, `Messages` their type.
+- `messages.en`, `messages.ru`, `messages.zh`, `messages.hu`, `messages.de` and
+  `messages.es` are the catalogs, `Messages` their type.
 - `createTranslator(lang, overrides?)` returns `t(key, vars?)`; missing keys
   fall back to English, then to `defaultValue`, then to the key.
 - `resolveLang("ru-RU")` gives `"ru"`; anything unknown gives `"en"`.
